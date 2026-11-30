@@ -1,0 +1,1 @@
+# GenAI-RAG-App-Deployment-on-AWS-EC2
