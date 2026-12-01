@@ -1,291 +1,249 @@
-# 🏦 Deploy the Financial Policy Document Assistant (GenAI RAG app) on AWS EC2
+# GenAI RAG App Deployment on AWS EC2
 
-This guide deploys **[Financial_Policy_Document_Assistant](https://github.com/ajeetkumarAI/Financial_Policy_Document_Assistant)** on an **AWS EC2** Ubuntu server, step by step. It's a Streamlit chatbot using RAG: PDF → chunks → OpenAI embeddings → ChromaDB → OpenAI LLM.
+## Deploy on AWS EC2
+Step-by-step guide to deploy the **Financial Policy Document Assistant** (GenAI RAG app built with Streamlit, LangChain, ChromaDB and OpenAI) on an AWS EC2 instance and make it publicly accessible.
 
-When you finish, the app is live at:
-
-```
-http://<EC2-PUBLIC-IP>:8501
-```
+**App repository:** <https://github.com/ajeetkumarAI/Financial_Policy_Document_Assistant>
 
 ```
-User's browser ──► EC2 (Ubuntu) :8501 ──► Streamlit app ──► ChromaDB (on disk, db/)
-                                                   └──────► OpenAI API (embeddings + chat)
+User → http://<EC2-Public-IP>:8501 → Streamlit app on EC2 → ChromaDB (local) + OpenAI API
 ```
 
 ---
 
-## 📋 What you need
+## Step 1: Launch an EC2 Instance
 
-| Item | Notes |
-|---|---|
-| AWS account | Any region works; this guide uses **Asia Pacific (Sydney) `ap-southeast-2`** |
-| OpenAI API key | From <https://platform.openai.com/api-keys>, with billing/credits enabled |
-| Key pair *(optional)* | Only needed to SSH from your own PC; the browser-based **EC2 Instance Connect** needs none |
-
----
-
-## 🔑 Where does the OpenAI API key go?
-
-The app calls `load_dotenv()` in `app.py`, so it reads the key from a **`.env` file in the project folder on the EC2 server**:
-
-```
-/home/ubuntu/Financial_Policy_Document_Assistant/.env
-```
-
-with this one line:
-
-```
-OPENAI_API_KEY=sk-your-real-key
-```
-
-✅ **Do:**
-- Create `.env` **only on the server**.
-- Lock it down with `chmod 600 .env` so only the `ubuntu` user can read it.
-
-❌ **Don't:**
-- Put the key in GitHub, in `config.yaml`, or in the EC2 **User Data** (anyone with console access can read User Data).
-- Commit `.env`. The repo's `.gitignore` already ignores it.
-
-> 💡 For production, store the key in **AWS Systems Manager Parameter Store** or **AWS Secrets Manager** and load it at startup. For a demo or learning, `.env` is fine.
+1. Log in to the **AWS Management Console**.
+2. Navigate to **EC2 → Instances → Launch Instances**.
+3. Configure:
+   - **Name:** `financial-policy-assistant`
+   - **AMI:** Ubuntu Server 24.04 LTS (or the latest Ubuntu LTS)
+   - **Instance type:** `t3.small` (2 GB RAM) recommended. `t3.micro` (1 GB) can run out of memory while installing ChromaDB.
+   - **Key pair:** create or select an existing `.pem` key pair (e.g. `financial-policy-key.pem`)
+   - **Network:** allow **SSH (port 22)** in the security group for initial access
+   - **Storage:** 20 GiB (the Python packages are large)
+4. Click **Launch Instance**.
 
 ---
 
-## Step 1 — Launch the EC2 instance
+## Step 2: Connect to the EC2 Instance via SSH
 
-1. Open **EC2 → Instances → Launch instances**.
-2. Fill in the form:
-
-| Setting | Value | Why |
-|---|---|---|
-| **Name** | `financial-policy-assistant` | |
-| **AMI** | **Ubuntu Server 24.04 LTS** (64-bit x86) | Ships Python 3.12, which ChromaDB supports |
-| **Instance type** | **`t3.small`** (2 vCPU, 2 GB RAM) | `t3.micro` (1 GB) can run out of memory installing or running ChromaDB |
-| **Key pair** | Your key (for example `myfirstec2key`), or *Proceed without a key pair* | Only for SSH from your PC |
-| **Network → Security group** | Create new: `finapp-sg` | |
-| Inbound rule 1 | **SSH, TCP 22**, source *Anywhere* (or *My IP*) | To log in |
-| Inbound rule 2 | **Custom TCP, port 8501**, source *Anywhere* `0.0.0.0/0` | Streamlit app |
-| **Storage** | **20 GiB** gp3 | The Python packages (ChromaDB, onnxruntime, …) are large |
-
-3. Expand **Advanced details**, scroll to **User data**, and paste the script below.
-4. Click **Launch instance**.
-
-### User Data script (automatic install)
-
-It runs **once** at first boot as root. It installs Python, clones the repo, installs requirements, and starts the app as a background service (`finapp`) on port 8501 that **restarts automatically**, even after a reboot.
+Open a terminal (**Git Bash** on Windows, **Terminal** on macOS/Linux).
 
 ```bash
-#!/bin/bash
-# EC2 User Data: installs and starts the Financial Policy Document Assistant (Streamlit) on port 8501
-set -eux
-export DEBIAN_FRONTEND=noninteractive
+# Navigate to where your .pem key file is stored
+cd Downloads/
+```
 
-apt-get update -y
-apt-get install -y python3-venv python3-pip git
+```bash
+# Secure the key file (required by SSH; prevents the "permissions too open" error)
+chmod 400 "financial-policy-key.pem"
+```
 
-cd /home/ubuntu
+```bash
+# Connect to the EC2 instance using its public DNS
+# Replace the hostname with your instance's Public IPv4 DNS from the EC2 console
+ssh -i "financial-policy-key.pem" ubuntu@ec2-<your-ip>.<region>.compute.amazonaws.com
+```
+
+When prompted **"Are you sure you want to continue connecting?"**, type: `yes`
+
+> **Tip:** find your instance's Public IPv4 DNS in the EC2 console under
+> **Instances → select your instance → Details → Public IPv4 DNS**.
+> No terminal? Use **Connect → EC2 Instance Connect → Connect** to open a terminal in the browser.
+
+---
+
+## Step 3: Update System Packages
+
+```bash
+# Update the package index and upgrade all installed packages to the latest versions
+sudo apt update && sudo apt upgrade -y
+```
+
+---
+
+## Step 4: Install Required System Dependencies
+
+```bash
+# Install pip (Python package manager)
+sudo apt install python3-pip -y
+```
+
+```bash
+# Install Git, Python 3 and venv (usually pre-installed on Ubuntu, but make sure they're present)
+sudo apt install git python3 python3-venv -y
+```
+
+---
+
+## Step 5: Clone the Repository
+
+```bash
+# Clone the project repository from GitHub
 git clone https://github.com/ajeetkumarAI/Financial_Policy_Document_Assistant.git
-cd Financial_Policy_Document_Assistant
+```
 
+```bash
+# Change into the project directory
+cd Financial_Policy_Document_Assistant/
+```
+
+---
+
+## Step 6: Create and Activate a Virtual Environment
+
+```bash
+# Create a Python virtual environment named 'venv'
 python3 -m venv venv
-./venv/bin/pip install --upgrade pip
-./venv/bin/pip install -r requirements.txt
-chown -R ubuntu:ubuntu /home/ubuntu/Financial_Policy_Document_Assistant
-
-cat > /etc/systemd/system/finapp.service <<'EOF'
-[Unit]
-Description=Financial Policy Document Assistant (Streamlit)
-After=network.target
-
-[Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/Financial_Policy_Document_Assistant
-ExecStart=/home/ubuntu/Financial_Policy_Document_Assistant/venv/bin/streamlit run app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-systemctl daemon-reload
-systemctl enable --now finapp
 ```
 
-> ⏱️ Wait **about 5 minutes** after the instance shows *Running*; `pip install` takes a while.
-> Copy the **Public IPv4 address** from the instance details page.
+```bash
+# Activate the virtual environment
+# All pip installs now go into venv/ instead of the system Python
+source venv/bin/activate
+```
+
+Your prompt now starts with `(venv)`.
 
 ---
 
-## Step 2 — Open the app (check it's running)
+## Step 7: Install Python Dependencies
 
-In your browser, go to:
-
+```bash
+# Check the dependencies that will be installed
+cat requirements.txt
 ```
-http://<EC2-PUBLIC-IP>:8501
+
+```bash
+# Install all required Python packages (takes 3–5 minutes)
+pip install -r requirements.txt
 ```
-
-You should see **"Financial Policy Assistant Chatbot"** with a PDF uploader.
-It isn't usable yet, because the OpenAI key comes next.
-
-> Use **`http://`**, not `https://`. Port 8501 has no SSL certificate.
 
 ---
 
-## Step 3 — Add the OpenAI API key on the server
+## Step 8: Configure the OpenAI API Key
 
-### 3.1 Connect to the server
-
-**Option A — from the browser (easiest, no key file):**
-**EC2 → Instances → select the instance → Connect → EC2 Instance Connect → Connect**
-(Username: `ubuntu`)
-
-**Option B — from your PC (needs the `.pem` key):**
+The app reads the key from a `.env` file in the project folder (`load_dotenv()` in `app.py`).
 
 ```bash
-# Windows PowerShell / macOS / Linux
-ssh -i myfirstec2key.pem ubuntu@<EC2-PUBLIC-IP>
+# Create the .env file and add your OpenAI API key
+nano .env
 ```
 
-> On macOS/Linux, run `chmod 400 myfirstec2key.pem` once first.
-
-### 3.2 Create the `.env` file
-
-Run these commands on the server (replace `sk-...` with **your** key):
+In the nano editor:
+- **Type:** `OPENAI_API_KEY=sk-your-actual-api-key-here`
+- **Save:** press `Ctrl+O`, then press `Enter`
+- **Exit:** press `Ctrl+X`
 
 ```bash
-cd ~/Financial_Policy_Document_Assistant
-echo "OPENAI_API_KEY=sk-your-real-key" > .env
+# Make the file readable only by you
 chmod 600 .env
-sudo systemctl restart finapp
 ```
 
-Check it:
-
-```bash
-ls -l .env                      # should show -rw------- ubuntu ubuntu
-sudo systemctl status finapp    # should show "active (running)"
-```
-
-> To clear the key from your shell history afterwards: `history -c`.
+> **Important:** replace `sk-your-actual-api-key-here` with your real OpenAI API key from <https://platform.openai.com/api-keys>.
+> Never push `.env` to GitHub (it is already listed in `.gitignore`).
 
 ---
 
-## Step 4 — Use the app 🎉
+## Step 9: Start the Streamlit Application
 
-1. Open `http://<EC2-PUBLIC-IP>:8501`.
-2. **Upload** a financial policy PDF. A sample is in the repo: `data/sample_pdfs/6_financial-policies-and-procedures_2022.pdf` (download it from GitHub to your PC first).
-3. Click **Ingest/Process Document** and wait for *"Document processed and indexed successfully!"*
-4. Ask a question, then click **Get Answer**. Sample questions:
+```bash
+# Run Streamlit on port 8501, binding to all network interfaces (0.0.0.0)
+# --server.address 0.0.0.0  →  allows external access (not just localhost)
+# --server.port 8501        →  the port the app listens on
+streamlit run app.py --server.port 8501 --server.address 0.0.0.0
+```
+
+**Keep it running after SSH disconnect.** Use `nohup` or `tmux` so the app keeps running when you close the terminal (press `Ctrl+C` first to stop the app started above).
+
+```bash
+# Option A: nohup (runs in the background, logs to app.log)
+nohup streamlit run app.py --server.port 8501 --server.address 0.0.0.0 > app.log 2>&1 &
+```
+
+```bash
+# Option B: tmux (lets you reattach later to see live output)
+tmux new -s app
+streamlit run app.py --server.port 8501 --server.address 0.0.0.0
+# Detach: press Ctrl+B, then D
+# Reattach later: tmux attach -t app
+```
+
+---
+
+## Step 10: Configure Security Group (Allow Port 8501)
+
+1. Go to the **EC2 Console → select your instance → Security** tab.
+2. Click the **Security Group** link.
+3. Click **Edit inbound rules → Add rule**:
+   - **Type:** Custom TCP
+   - **Port range:** `8501`
+   - **Source:** `0.0.0.0/0` (Anywhere-IPv4)
+4. Click **Save rules**.
+
+---
+
+## Step 11: Access the Application
+
+Open your browser and go to:
+
+```
+http://<your-ec2-public-ipv4>:8501/
+```
+
+Find your current Public IPv4 address in the EC2 console:
+**Instances → select your instance → Details → Public IPv4 address**
+
+Example: `http://3.25.90.206:8501/`
+
+**Use the app:**
+1. Upload a financial policy PDF (a sample is in the app repo: `data/sample_pdfs/6_financial-policies-and-procedures_2022.pdf`).
+2. Click **Ingest/Process Document**.
+3. Ask a question and click **Get Answer**. For example:
    - What is the main purpose of the Financial Policy and Procedures manual?
    - What types of bank accounts does Integrity Action maintain?
    - What are the quotation requirements based on purchase value?
    - Who are the current authorised bank signatories?
 
-> Ingest each PDF **once**. Processing the same PDF again adds duplicate chunks. To start fresh, run
-> `rm -rf ~/Financial_Policy_Document_Assistant/db && sudo systemctl restart finapp`.
+---
+
+## ⚠ Important Notes
+
+- Use **`http://`** (not `https://`). Streamlit does not serve HTTPS by default.
+- The **Public IPv4 address changes** every time you stop/start the instance.
+- To get a fixed IP, attach an **Elastic IP** to your instance (free while the instance is running).
+- Anyone with the link can use the app, and every question uses your **OpenAI credits**. To limit access, set the port 8501 source to **My IP**.
+- Ingest each PDF **once**. To start fresh, delete the `db/` folder and restart the app.
+- If you see **"connection refused"**, check:
+  - The Streamlit process is still running (`curl http://localhost:8501` from SSH)
+  - The Security Group inbound rule for port 8501 is configured correctly
+  - You're using the **current** Public IPv4 address (not an old one)
 
 ---
 
-## 🛠️ Useful commands (on the server)
+## Troubleshooting
 
-| Task | Command |
+| Problem | Solution |
 |---|---|
-| App status | `sudo systemctl status finapp` |
-| Live logs | `sudo journalctl -u finapp -f` |
-| Restart app | `sudo systemctl restart finapp` |
-| Stop app | `sudo systemctl stop finapp` |
-| See the install log (User Data) | `sudo tail -n 50 /var/log/cloud-init-output.log` |
-| Check the app locally | `curl -I http://localhost:8501` |
-| Memory / disk | `free -h` / `df -h` |
+| `ERR_CONNECTION_REFUSED` when opening the public URL | 1. Check Streamlit is running: `curl http://localhost:8501` on the EC2. 2. Verify the Security Group allows port 8501. 3. Confirm you're using the current Public IPv4 address. |
+| App stops when the SSH session closes | Use `nohup` or `tmux` (see Step 9). |
+| Public IP changed after restart | Attach an Elastic IP to your instance. |
+| `ModuleNotFoundError` | Activate the virtual environment: `source venv/bin/activate` |
+| `OPENAI_API_KEY` not found | Check that `.env` exists in the project root with the correct key, then restart the app. |
+| `401 Incorrect API key` / `429 insufficient_quota` | Check the key, or add billing/credits in your OpenAI account. |
+| `model ... does not exist` | Change `llm.model_name` in `config/config.yaml` (e.g. `gpt-4o-mini`) and restart. |
+| `pip install` is killed / instance freezes | Not enough RAM. Use `t3.small` or larger. |
+| `No space left on device` | Increase the root volume to 20 GiB or more. |
+| Port 8501 already in use | Kill the existing process: `sudo lsof -ti:8501 \| xargs kill -9` |
 
-### Update to the latest code from GitHub
+---
+
+## Stop / Clean Up
 
 ```bash
-cd ~/Financial_Policy_Document_Assistant
-git pull
-./venv/bin/pip install -r requirements.txt
-sudo systemctl restart finapp
+# Stop the app (if started with nohup)
+pkill -f "streamlit run"
 ```
 
-### Change the model or settings
-
-Edit `config/config.yaml` (LLM model, embeddings, chunk size, top-k), then run `sudo systemctl restart finapp`.
-If you change the **embedding model**, delete `db/` and ingest the PDFs again.
-
----
-
-## 🧯 Troubleshooting
-
-| Problem | Cause | Fix |
-|---|---|---|
-| Browser can't open `http://IP:8501` (timeout) | Port 8501 not open | Add inbound rule **TCP 8501, 0.0.0.0/0** in the security group |
-| Page doesn't load right after launch | Install still running | Wait about 5 min; check `sudo tail -f /var/log/cloud-init-output.log` |
-| `Connection refused` | Service not running | `sudo systemctl status finapp`, then `sudo journalctl -u finapp -n 50` |
-| Error mentioning `api_key` / `OPENAI_API_KEY` | `.env` missing or wrong | Recreate `.env` (Step 3.2), then `sudo systemctl restart finapp` |
-| `401 Incorrect API key` | Wrong or revoked key | Make a new key on the OpenAI dashboard and update `.env` |
-| `429 insufficient_quota` | No OpenAI credits | Add billing/credits in your OpenAI account |
-| `model ... does not exist` | Your key can't use the model in `config.yaml` | Change `llm.model_name` (for example `gpt-4o-mini`), then restart |
-| pip killed / app crashes (out of memory) | Instance too small | Use `t3.small` or bigger |
-| `No space left on device` | Disk too small | Use 20 GiB or more for the root volume |
-| URL changed after Stop/Start | Public IP changes on stop/start | Attach an **Elastic IP** (free while attached to a running instance) |
-| `ssh: Connection timed out` | Port 22 closed | Add inbound rule SSH 22 (*My IP*) or use EC2 Instance Connect |
-
----
-
-## 🌐 Optional extras
-
-### Use port 80 (no `:8501` in the URL) with Nginx
-
-```bash
-sudo apt-get install -y nginx
-sudo tee /etc/nginx/sites-available/default > /dev/null <<'EOF'
-server {
-    listen 80;
-    client_max_body_size 50M;
-    location / {
-        proxy_pass http://127.0.0.1:8501;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_read_timeout 86400;
-    }
-}
-EOF
-sudo systemctl restart nginx
-```
-
-Then add an inbound rule **HTTP, TCP 80, 0.0.0.0/0** and open `http://<EC2-PUBLIC-IP>`.
-(The WebSocket `Upgrade` headers are required; Streamlit won't work without them.)
-
-### Keep the same IP: Elastic IP
-
-**EC2 → Elastic IPs → Allocate → Actions → Associate** with the instance.
-⚠️ An Elastic IP that is **not** attached to a running instance is charged; release it when done.
-
-### Restrict who can open the app
-
-In the security group, change the 8501 source from `0.0.0.0/0` to **My IP**. The app has no login, and every question uses your OpenAI credits.
-
----
-
-## 🧹 Clean up (stop paying)
-
-1. **EC2 → Instances → select → Instance state → Terminate**. This deletes the server and its disk.
-2. *(Optional)* **EC2 → Security Groups → `finapp-sg` → Delete** (after the instance is terminated).
-3. *(Optional)* Release any **Elastic IP** you allocated.
-4. *(Optional)* Revoke the OpenAI key at <https://platform.openai.com/api-keys> if it was only for this demo.
-
-> 💰 `t3.small` costs about **$0.026/hour** in Sydney (about $19/month if left running), plus about $1.6/month for 20 GB of storage. **Stop** the instance when not in use, or **terminate** it when finished.
-
----
-
-## ✅ Summary
-
-| Step | What you did |
-|---|---|
-| 1 | Launched Ubuntu 24.04 `t3.small` with ports 22 + 8501 and a User Data install script |
-| 2 | Opened `http://IP:8501` and saw the Streamlit app |
-| 3 | Saved `OPENAI_API_KEY` in `~/Financial_Policy_Document_Assistant/.env` (chmod 600) and restarted |
-| 4 | Uploaded a PDF, ingested it, and asked questions |
-| 🧹 | Terminated the instance when done |
+Then in the EC2 console: **Instances → select your instance → Instance state → Terminate** (deletes the server and its disk) so you stop paying. Release any **Elastic IP** you attached.
