@@ -117,6 +117,9 @@ cat requirements.txt
 
 ```bash
 # Install all required Python packages (takes 3–5 minutes)
+
+pip install langchain-community langchain-core langchain-text-splitters langchain-openai pymupdf chromadb streamlit python-dotenv pyyaml
+
 pip install -r requirements.txt
 ```
 
