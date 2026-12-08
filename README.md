@@ -81,15 +81,12 @@ sudo apt install git python3 python3-venv -y
 
 ```bash
 # Clone the project repository from GitHub
-
 git clone https://github.com/ajeetuk/Project_1_Financial_Policy_ChatBot_Rag_Implementation.git
-
-git clone https://github.com/ajeetkumarAI/Financial_Policy_Document_Assistant.git
 ```
 
 ```bash
 # Change into the project directory
-cd Financial_Policy_Document_Assistant/
+cd Project_1_Financial_Policy_ChatBot_Rag_Implementation/
 ```
 
 ---
